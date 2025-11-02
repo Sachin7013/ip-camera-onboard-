@@ -1,0 +1,9 @@
+onvif-zeep
+opencv-python
+fastapi
+uvicorn[standard]
+python-multipart
+wsdiscovery
+aiohttp 
+
+aiofiles

@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>📡 Auto IP Camera Stream Finder</title>
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+  <link
+    href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css"
+    rel="stylesheet"
+  />
+  <style>
+    body {
+      background: linear-gradient(145deg, #0b0b0b, #181818);
+      color: #fff;
+      font-family: "Segoe UI", sans-serif;
+      text-align: center;
+      padding-top: 50px;
+    }
+
+    h2 {
+      font-weight: 600;
+      color: #00e6ff;
+    }
+
+    #status {
+      font-size: 1.2rem;
+      margin-top: 10px;
+      margin-bottom: 20px;
+    }
+
+    video {
+      width: 85%;
+      max-width: 900px;
+      border-radius: 12px;
+      box-shadow: 0 0 25px rgba(0, 0, 0, 0.6);
+      background: #000;
+      margin-top: 20px;
+    }
+
+    .spinner-border {
+      margin-top: 15px;
+      color: #00e6ff;
+    }
+
+    .footer {
+      font-size: 0.9rem;
+      margin-top: 50px;
+      color: #999;
+    }
+
+    #log {
+      width: 80%;
+      max-width: 900px;
+      margin: 20px auto;
+      background: #111;
+      color: #0f0;
+      text-align: left;
+      font-family: monospace;
+      font-size: 0.85rem;
+      padding: 10px;
+      border-radius: 8px;
+      display: none;
+      white-space: pre-wrap;
+      max-height: 200px;
+      overflow-y: auto;
+    }
+
+    #retryBtn {
+      margin-top: 20px;
+      display: none;
+    }
+  </style>
+</head>
+
+<body>
+  <div class="container">
+    <h2>📡 Auto IP Camera Stream Finder</h2>
+    <p id="status">Initializing...</p>
+    <div class="spinner-border" id="spinner" role="status"></div>
+    <video id="video" controls autoplay muted></video>
+
+    <pre id="log"></pre>
+    <button id="retryBtn" class="btn btn-outline-info" onclick="init()">🔁 Retry</button>
+
+    <div class="footer">
+      Powered by FastAPI + ffmpeg + HLS.js<br />
+      <small>© 2025 Auto RTSP Finder</small>
+    </div>
+  </div>
+
+  <script>
+    const backend = location.origin;
+    const username = "admin"; // change if needed
+    const password = "Samit2004";  // change if needed
+
+    const statusEl = document.getElementById("status");
+    const logEl = document.getElementById("log");
+    const spinner = document.getElementById("spinner");
+    const retryBtn = document.getElementById("retryBtn");
+
+    function log(msg) {
+      console.log(msg);
+      logEl.style.display = "block";
+      logEl.textContent += `[${new Date().toLocaleTimeString()}] ${msg}\n`;
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    async function init() {
+      retryBtn.style.display = "none";
+      logEl.style.display = "none";
+      spinner.style.display = "inline-block";
+      statusEl.textContent = "🔍 Discovering devices...";
+
+      try {
+        const discRes = await fetch(`${backend}/discover`);
+        const data = await discRes.json();
+        log("Discovery response: " + JSON.stringify(data, null, 2));
+
+        const hosts = data.alive_hosts || [];
+        if (hosts.length === 0) {
+          statusEl.textContent = "❌ No active devices found on the network.";
+          spinner.style.display = "none";
+          retryBtn.style.display = "inline-block";
+          return;
+        }
+
+        for (const ip of hosts) {
+          statusEl.textContent = `🔎 Checking ${ip} for RTSP stream...`;
+          log(`Checking host: ${ip}`);
+
+          const rtspRes = await fetch(`${backend}/get_rtsp?ip=${ip}&username=${username}&password=${password}`);
+          const info = await rtspRes.json();
+          log(`RTSP check for ${ip}: ` + JSON.stringify(info, null, 2));
+
+          if (info.rtsp_working && info.rtsp_working.length > 0) {
+            const rtsp = info.rtsp_working[0];
+            statusEl.textContent = `🎥 Found camera at ${ip}, starting stream...`;
+            log(`Found working RTSP URL: ${rtsp}`);
+
+            const streamRes = await fetch(`${backend}/start_stream?rtsp_url=${encodeURIComponent(rtsp)}`);
+            const streamData = await streamRes.json();
+            log(`Start stream response: ` + JSON.stringify(streamData, null, 2));
+
+            if (streamData.error) {
+              statusEl.textContent = `⚠️ FFmpeg error: ${streamData.error}`;
+              spinner.style.display = "none";
+              retryBtn.style.display = "inline-block";
+              return;
+            }
+
+            playStream(streamData.hls_url);
+            statusEl.textContent = "✅ Live stream playing!";
+            spinner.style.display = "none";
+            return;
+          }
+        }
+
+        statusEl.textContent = "❌ No working RTSP cameras found.";
+        spinner.style.display = "none";
+        retryBtn.style.display = "inline-block";
+      } catch (err) {
+        console.error("Frontend error:", err);
+        log("Error: " + err.message);
+        statusEl.textContent = "⚠️ Frontend Error: " + err.message;
+        spinner.style.display = "none";
+        retryBtn.style.display = "inline-block";
+      }
+    }
+
+    function playStream(hlsUrl) {
+      log("Attempting to play: " + hlsUrl);
+      const video = document.getElementById("video");
+
+      if (Hls.isSupported()) {
+        const hls = new Hls();
+        hls.loadSource(hlsUrl);
+        hls.attachMedia(video);
+        hls.on(Hls.Events.MANIFEST_PARSED, () => {
+          video.play();
+          log("🎬 Stream started successfully.");
+        });
+        hls.on(Hls.Events.ERROR, (event, data) => {
+          log(`HLS error: ${data.type} - ${data.details}`);
+        });
+      } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
+        video.src = hlsUrl;
+        video.play();
+        log("Using native HLS playback.");
+      } else {
+        alert("Browser does not support HLS playback.");
+      }
+    }
+
+    // Start on load
+    init();
+  </script>
+</body>
+</html>
